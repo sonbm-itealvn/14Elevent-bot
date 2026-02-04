@@ -14,10 +14,9 @@ from agents import (
     InputGuardrailTripwireTriggered,
     Handoff,
 )
-from app.agent.info_agent import company_info_agent
-from app.agent.price_agent import company_price_agent
-from app.agent.support_error_agent import company_support_error_agent
-from app.agent.support_technical_agent import company_support_technical_agent
+from app.agent.product_info_agent import product_info_agent
+from app.agent.product_policy_agent import product_policy_agent
+from app.agent.order_support_agent import order_support_agent
 from app.agent.triage_agent import triage_agent
 from app.entities.models import AgentEvent, ChatRequest,ChatResponse, GuardrailCheck, MessageResponse
 from app.agent.formatter_agent import create_initial_context
@@ -54,10 +53,9 @@ conversation_store = InMemoryConversationStore()
 def _get_agent_by_name(name: str):
     agents = {
         triage_agent.name: triage_agent,
-        company_info_agent.name: company_info_agent,
-        # company_price_agent.name: company_price_agent,
-        # company_support_error_agent.name: company_support_error_agent,
-        # company_support_technical_agent.name : company_support_technical_agent,
+        product_info_agent.name: product_info_agent,
+        product_policy_agent.name: product_policy_agent,
+        order_support_agent.name: order_support_agent,
     }
     return agents.get(name, triage_agent)
 
@@ -84,10 +82,9 @@ def _build_agents_list() -> List[Dict[str, Any]]:
         }
     return [
         make_agent_dict(triage_agent),
-        make_agent_dict(company_info_agent),
-        # make_agent_dict(company_price_agent),
-        # make_agent_dict(company_support_error_agent),
-        # make_agent_dict(company_support_technical_agent),
+        make_agent_dict(product_info_agent),
+        make_agent_dict(product_policy_agent),
+        make_agent_dict(order_support_agent),
     ]
 
 
@@ -142,7 +139,7 @@ async def chat_endpoint(req: ChatRequest):
                 passed=(g != failed),
                 timestamp=gr_timestamp,
             ))
-        refusal = "Xin lỗi, tôi chỉ có thể hỗ trợ các chủ đề liên quan đến công ty và dịch vụ."
+        refusal = "Xin lỗi, tôi chỉ có thể hỗ trợ các câu hỏi liên quan đến sản phẩm và chính sách hoàn trả, đổi trả hàng."
         state["input_items"].append({"role": "assistant", "content": refusal})
 
         if req.user_id:
@@ -177,7 +174,9 @@ async def chat_endpoint(req: ChatRequest):
     for item in result.new_items:
         if isinstance(item, MessageOutputItem):
             text = ItemHelpers.text_message_output(item)
-            messages.append(MessageResponse(content=text, reply=text, agent=item.agent.name))
+            # Chỉ thêm message nếu có nội dung và không trùng với message trước
+            if text and (not messages or messages[-1].content != text):
+                messages.append(MessageResponse(content=text, reply=text, agent=item.agent.name))
             events.append(AgentEvent(id=uuid4().hex, type="message", agent=item.agent.name, content=text))
         elif isinstance(item, HandoffOutputItem):
             events.append(AgentEvent(
@@ -228,7 +227,22 @@ async def chat_endpoint(req: ChatRequest):
             ))
 
     # Lưu đúng 1 lần với question và câu trả lời cuối cùng
+    # Chỉ lấy tin nhắn cuối cùng từ agent cuối cùng để tránh lặp
     main_reply = messages[-1].content if messages else ""
+    
+    # Rút gọn response: chỉ trả về tin nhắn cuối cùng trong messages để tiết kiệm token
+    # Loại bỏ các tham chiếu file không cần thiết trong reply
+    if messages:
+        last_message = messages[-1].content
+        # Loại bỏ các tham chiếu file như 【7:0-4†tmpomvfhwh1.json】
+        import re
+        cleaned_reply = re.sub(r'【[^】]+】', '', last_message).strip()
+        cleaned_reply = re.sub(r'\[.*?\.json\]', '', cleaned_reply).strip()
+        main_reply = cleaned_reply if cleaned_reply else last_message
+        final_messages = [MessageResponse(content=main_reply, reply=main_reply, agent=messages[-1].agent)]
+    else:
+        final_messages = []
+    
     if req.user_id and main_reply:
         try:
             last_agent = messages[-1].agent if messages else current_agent.name
@@ -255,7 +269,7 @@ async def chat_endpoint(req: ChatRequest):
     return ChatResponse(
         conversation_id=conversation_id,
         current_agent=current_agent.name,
-        messages=messages,
+        messages=final_messages,  # Chỉ trả về tin nhắn cuối cùng
         events=events,
         context=state["context"].model_dump(),
         agents=_build_agents_list(),

@@ -18,12 +18,11 @@ guardrail_agent = Agent(
     model="gpt-4.1-mini",
     name="Relevance Guardrail",
     instructions=(
-        "Xác định xem tin nhắn của khách hàng có liên quan đến các chủ đề dịch vụ công ty hay không "
-        "(ví dụ như: thông tin doanh nghiệp, bảng giá, hỗ trợ kỹ thuật, chính sách, v.v.). "
+        "Xác định xem tin nhắn của khách hàng có liên quan đến sản phẩm hay không "
+        "(ví dụ như: thông tin sản phẩm, giá cả, tính năng, chính sách hoàn trả, đổi trả, bảo hành, v.v.). "
         "Chỉ xét tin nhắn GẦN NHẤT, không cần xét lịch sử.\n"
-        "Nếu khách gửi tin như 'hi' hay 'tôi cần giúp đỡ', vẫn coi là hợp lệ.\n"
-        "Trả về is_relevant=True nếu liên quan, ngược lại là False kèm lý do."
-        "Nếu khách hàng hỏi Fiine là gì vẫn có thể chấp nhận vì đấy chỉ là một phần mềm thôi"
+        "Nếu khách gửi tin như 'hi', 'xin chào', 'tôi cần giúp đỡ', 'tìm sản phẩm', vẫn coi là hợp lệ.\n"
+        "Trả về is_relevant=True nếu liên quan đến sản phẩm hoặc chính sách sản phẩm, ngược lại là False kèm lý do."
     ),
     output_type=RelevanceOutput,
 )
