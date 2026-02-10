@@ -16,11 +16,10 @@ from agents import (
 )
 from app.agent.product_info_agent import product_info_agent
 from app.agent.product_policy_agent import product_policy_agent
-from app.agent.order_support_agent import order_support_agent
 from app.agent.triage_agent import triage_agent
 from app.entities.models import AgentEvent, ChatRequest,ChatResponse, GuardrailCheck, MessageResponse
 from app.agent.formatter_agent import create_initial_context
-from app.services.chat_history_service import ChatHistoryService
+# Removed ChatHistoryService import - Java BE handles saving now
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -55,7 +54,6 @@ def _get_agent_by_name(name: str):
         triage_agent.name: triage_agent,
         product_info_agent.name: product_info_agent,
         product_policy_agent.name: product_policy_agent,
-        order_support_agent.name: order_support_agent,
     }
     return agents.get(name, triage_agent)
 
@@ -84,7 +82,6 @@ def _build_agents_list() -> List[Dict[str, Any]]:
         make_agent_dict(triage_agent),
         make_agent_dict(product_info_agent),
         make_agent_dict(product_policy_agent),
-        make_agent_dict(order_support_agent),
     ]
 
 
@@ -142,19 +139,7 @@ async def chat_endpoint(req: ChatRequest):
         refusal = "Xin lỗi, tôi chỉ có thể hỗ trợ các câu hỏi liên quan đến sản phẩm và chính sách hoàn trả, đổi trả hàng."
         state["input_items"].append({"role": "assistant", "content": refusal})
 
-        if req.user_id:
-            try:
-                await _maybe_await(ChatHistoryService.save_chat(
-                    conversation_id=conversation_id,
-                    user_id=req.user_id,
-                    question=req.message,
-                    answer=refusal,
-                    agent=current_agent.name,
-                    context=state["context"].model_dump(),
-                    events=[{"type": "guardrail_failed", "guardrail": _get_guardrail_name(failed)}]
-                ))
-            except Exception as e:
-                logger.exception(f"Không thể lưu guardrail reply: {e}")
+        # Java BE sẽ tự động lưu chat history, không cần lưu ở đây nữa
 
         return ChatResponse(
             conversation_id=conversation_id,
@@ -243,24 +228,7 @@ async def chat_endpoint(req: ChatRequest):
     else:
         final_messages = []
     
-    if req.user_id and main_reply:
-        try:
-            last_agent = messages[-1].agent if messages else current_agent.name
-            success = await _maybe_await(ChatHistoryService.save_chat(
-                conversation_id=conversation_id,
-                user_id=req.user_id,
-                question=req.message,
-                answer=main_reply,
-                agent=last_agent,
-                context=state["context"].model_dump(),
-                events=[event.model_dump() for event in events]
-            ))
-            if success is False:
-                logger.error("Lỗi khi lưu chat history")
-        except Exception as e:
-            logger.exception(f"Không thể lưu chat history: {e}")
-    elif not req.user_id:
-        logger.warning("Không có user_id, bỏ qua lưu chat history")
+    # Java BE sẽ tự động lưu chat history, không cần lưu ở đây nữa
 
     metadata = {}
     if messages and any("support" in msg.content.lower() or "hỗ trợ" in msg.content.lower() for msg in messages):
@@ -278,93 +246,5 @@ async def chat_endpoint(req: ChatRequest):
         metadata=metadata
     )
 
-# Helper: chạy được cho cả sync & async save_chat
-import inspect
-async def _maybe_await(call):
-    if inspect.isawaitable(call):
-        return await call
-    return call
-
-@router.get("/history/conversation/{conversation_id}")
-async def get_conversation_history(conversation_id: str):
-    """
-    Lấy lịch sử chat theo conversation_id
-    """
-    try:
-        if not conversation_id or conversation_id.strip() == "":
-            return {"error": "Conversation ID không hợp lệ", "history": []}
-        
-        db_chats = ChatHistoryService.get_conversation_history(conversation_id)
-        
-        if not db_chats:
-            return {"history": [], "conversation_id": conversation_id}
-        
-        # Chuyển đổi format
-        history = []
-        for chat in db_chats:
-            history.append({
-                "role": "user",
-                "content": chat.get("question", ""),
-                "timestamp": chat.get("timestamp", None),
-                "agent": chat.get("agent", "")
-            })
-            history.append({
-                "role": "assistant",
-                "content": chat.get("answer", ""),
-                "timestamp": chat.get("timestamp", None),
-                "agent": chat.get("agent", "")
-            })
-        
-        # Tạo reply chính từ tin nhắn cuối cùng của assistant
-        main_reply = ""
-        if history:
-            for msg in reversed(history):
-                if msg["role"] == "assistant":
-                    main_reply = msg["content"]
-                    break
-        
-        # Tạo metadata để hỗ trợ requires_support_form
-        metadata = {}
-        if main_reply and ("support" in main_reply.lower() or "hỗ trợ" in main_reply.lower()):
-            metadata["requires_support_form"] = True
-        
-        return {
-            "history": history,
-            "conversation_id": conversation_id,
-            "total_messages": len(history),
-            "reply": main_reply,
-            "metadata": metadata
-        }
-        
-    except Exception as e:
-        logging.exception(f"Lỗi khi lấy lịch sử conversation {conversation_id}")
-        return {"error": "Đã xảy ra lỗi khi lấy lịch sử conversation", "history": []}
-
-@router.get("/debug/chat-history/{user_id}")
-async def debug_chat_history(user_id: str):
-    """
-    Debug endpoint để kiểm tra chat history trong database
-    """
-    try:
-        from app.data.database import chat_history_collection
-        
-        # Lấy tất cả chat history của user
-        cursor = chat_history_collection.find({"user_id": user_id}).sort("timestamp", -1)
-        chats = list(cursor)
-        
-        # Chuyển đổi ObjectId thành string
-        for chat in chats:
-            if "_id" in chat:
-                chat["id"] = str(chat["_id"])
-                del chat["_id"]
-        
-        return {
-            "user_id": user_id,
-            "total_chats": len(chats),
-            "chats": chats
-        }
-        
-    except Exception as e:
-        logging.exception(f"Lỗi khi debug chat history cho user {user_id}")
-        return {"error": f"Lỗi debug: {str(e)}"}
+# Removed all history endpoints - only keeping chat functionality with OpenAI
 

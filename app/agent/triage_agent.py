@@ -6,7 +6,6 @@ from app.agent.formatter_agent import CompanyAgentContext
 from agents.extensions.handoff_prompt import RECOMMENDED_PROMPT_PREFIX
 from app.agent.product_info_agent import product_info_agent
 from app.agent.product_policy_agent import product_policy_agent
-from app.agent.order_support_agent import order_support_agent
 from app.agent.guardrail import relevance_guardrail, jailbreak_guardrail
 from app.agent.multi_intent_agent import call_agents_for_query
 
@@ -63,7 +62,6 @@ Nhiệm vụ của bạn là phân loại câu hỏi của khách hàng và đi�
     handoffs=[
         product_info_agent,
         product_policy_agent,
-        order_support_agent,
     ],
     input_guardrails=[relevance_guardrail, jailbreak_guardrail],
 )
@@ -71,4 +69,3 @@ Nhiệm vụ của bạn là phân loại câu hỏi của khách hàng và đi�
 # Thiết lập handoff ngược lại để có thể quay về triage
 product_info_agent.handoffs.append(triage_agent)
 product_policy_agent.handoffs.append(triage_agent)
-order_support_agent.handoffs.append(triage_agent)

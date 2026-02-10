@@ -35,7 +35,7 @@ async def get_user_chat_history(
             except ValueError:
                 raise HTTPException(status_code=400, detail="Invalid end_date format. Use YYYY-MM-DD")
         
-        db_chats = ChatHistoryService.get_user_history(
+        db_chats = await ChatHistoryService.get_user_history(
             user_id=user_id,
             limit=limit,
             offset=offset,
@@ -103,7 +103,7 @@ async def get_user_chat_history(
 @router.get("/conversation/{conversation_id}")
 async def get_conversation_history(conversation_id: str):
     try:
-        db_chats = ChatHistoryService.get_conversation_history(conversation_id)
+        db_chats = await ChatHistoryService.get_conversation_history(conversation_id)
         
         if not db_chats:
             return {
@@ -159,7 +159,7 @@ async def get_user_statistics(
     days: int = Query(30, ge=1, le=365, description="Number of days to analyze")
 ):
     try:
-        stats = ChatHistoryService.get_user_statistics(user_id, days)
+        stats = await ChatHistoryService.get_user_statistics(user_id, days)
         
         if not stats:
             return {
@@ -191,7 +191,7 @@ async def search_chat_history(
         if not q.strip():
             raise HTTPException(status_code=400, detail="Search term cannot be empty")
         
-        db_chats = ChatHistoryService.search_chat_history(
+        db_chats = await ChatHistoryService.search_chat_history(
             user_id=user_id,
             search_term=q,
             limit=limit,
@@ -254,34 +254,40 @@ async def search_chat_history(
 
 @router.delete("/{user_id}")
 async def delete_user_history(user_id: str):
+    """
+    Xóa lịch sử chat của user - cần gọi API Java BE
+    Lưu ý: Endpoint này cần được implement ở Java BE
+    """
     try:
-        success = ChatHistoryService.delete_user_history(user_id)
-        
-        if success:
-            return {
-                "message": "User chat history deleted successfully",
-                "user_id": user_id
-            }
-        else:
-            raise HTTPException(status_code=404, detail="User not found or no history to delete")
+        # TODO: Implement delete via Java BE API if needed
+        # For now, return a message indicating this should be handled by Java BE
+        raise HTTPException(
+            status_code=501, 
+            detail="Delete operation should be handled by Java BE API"
+        )
             
+    except HTTPException:
+        raise
     except Exception as e:
         logger.exception(f"Error deleting chat history for user {user_id}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
 @router.delete("/conversation/{conversation_id}")
 async def delete_conversation_history(conversation_id: str):
+    """
+    Xóa lịch sử chat của conversation - cần gọi API Java BE
+    Lưu ý: Endpoint này cần được implement ở Java BE
+    """
     try:
-        success = ChatHistoryService.delete_conversation_history(conversation_id)
-        
-        if success:
-            return {
-                "message": "Conversation history deleted successfully",
-                "conversation_id": conversation_id
-            }
-        else:
-            raise HTTPException(status_code=404, detail="Conversation not found or no history to delete")
+        # TODO: Implement delete via Java BE API if needed
+        # For now, return a message indicating this should be handled by Java BE
+        raise HTTPException(
+            status_code=501, 
+            detail="Delete operation should be handled by Java BE API"
+        )
             
+    except HTTPException:
+        raise
     except Exception as e:
         logger.exception(f"Error deleting conversation history for {conversation_id}")
         raise HTTPException(status_code=500, detail="Internal server error") 
