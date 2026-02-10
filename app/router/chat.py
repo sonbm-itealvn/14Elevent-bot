@@ -17,9 +17,9 @@ from agents import (
 from app.agent.product_info_agent import product_info_agent
 from app.agent.product_policy_agent import product_policy_agent
 from app.agent.triage_agent import triage_agent
-from app.entities.models import AgentEvent, ChatRequest,ChatResponse, GuardrailCheck, MessageResponse
+from app.entities.models import AgentEvent, ChatRequest, ChatResponse, GuardrailCheck, MessageResponse
 from app.agent.formatter_agent import create_initial_context
-# Removed ChatHistoryService import - Java BE handles saving now
+from app.services.java_be_client import java_be_client
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -87,9 +87,23 @@ def _build_agents_list() -> List[Dict[str, Any]]:
 
 @router.post("/chat", response_model=ChatResponse)
 async def chat_endpoint(req: ChatRequest):
-    is_new = not req.conversation_id or conversation_store.get(req.conversation_id) is None
-    if is_new:
-        conversation_id = uuid4().hex
+    """
+    Endpoint chính để chat với AI.
+
+    Nếu nhận được conversation_id từ Java BE:
+    - Dùng conversation_id đó làm ID cuộc hội thoại.
+    - Gọi Java BE (/api/chat/sessions/{conversationId}/messages) để lấy lịch sử,
+      chuyển thành input_items để agent hiểu ngữ cảnh trước khi trả lời.
+    Python BE không lưu database, chỉ dùng history từ Java BE để làm ngữ cảnh.
+    """
+    # Ưu tiên conversation_id do Java BE truyền sang, nếu không có thì tự generate
+    conversation_id = req.conversation_id or uuid4().hex
+
+    # Lấy state trong bộ nhớ nếu đã tồn tại
+    state = conversation_store.get(conversation_id)
+
+    if state is None:
+        # Tạo context mặc định và agent ban đầu
         ctx = create_initial_context()
         current_agent_name = triage_agent.name
         state = {
@@ -97,6 +111,31 @@ async def chat_endpoint(req: ChatRequest):
             "context": ctx,
             "current_agent": current_agent_name,
         }
+
+        # Nếu conversation_id đến từ Java BE, cố gắng lấy lịch sử để hiểu ngữ cảnh
+        if req.conversation_id:
+            try:
+                session_messages = await java_be_client.get_session_messages(conversation_id)
+                for msg in session_messages:
+                    # Cố gắng map structure generic: role + content/message
+                    raw_content = msg.get("content") or msg.get("message") or ""
+                    if not raw_content:
+                        continue
+
+                    raw_role = (msg.get("role") or msg.get("sender") or "user").lower()
+                    role = "assistant" if "assistant" in raw_role or "bot" in raw_role else "user"
+
+                    state["input_items"].append(
+                        {
+                            "role": role,
+                            "content": raw_content,
+                        }
+                    )
+            except Exception as e:
+                # Không chặn flow nếu Java BE lỗi, chỉ log để debug
+                logger.exception(f"Không thể lấy lịch sử hội thoại từ Java BE cho {conversation_id}: {e}")
+
+        # Nếu là cuộc hội thoại mới và message rỗng thì trả về skeleton
         if req.message.strip() == "":
             conversation_store.save(conversation_id, state)
             return ChatResponse(
@@ -108,11 +147,10 @@ async def chat_endpoint(req: ChatRequest):
                 agents=_build_agents_list(),
                 guardrails=[],
                 reply="",
-                metadata={}
+                metadata={},
             )
-    else:
-        conversation_id = req.conversation_id
-        state = conversation_store.get(conversation_id)
+
+    # Tới đây chắc chắn đã có state trong bộ nhớ
 
     current_agent = _get_agent_by_name(state["current_agent"])
     state["input_items"].append({"content": req.message, "role": "user"})

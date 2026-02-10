@@ -21,6 +21,43 @@ class JavaBEClient:
     def __init__(self, base_url: str = None):
         self.base_url = base_url or JAVA_BE_BASE_URL
         self.timeout = 30.0  # Timeout 30 giây
+
+    async def get_session_messages(
+        self,
+        conversation_id: str,
+    ) -> List[Dict[str, Any]]:
+        """
+        Lấy danh sách message của một conversation từ Java BE API
+        Endpoint: /api/chat/sessions/{conversationId}/messages
+
+        Hàm này chỉ dùng để lấy ngữ cảnh hội thoại, không lưu database ở Python BE.
+        """
+        try:
+            url = f"{self.base_url}/chat/sessions/{conversation_id}/messages"
+
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                response = await client.get(url)
+                response.raise_for_status()
+                data = response.json()
+
+                # Giả sử API trả về list message hoặc dict có field "messages"
+                if isinstance(data, dict) and "messages" in data:
+                    return data["messages"]
+                elif isinstance(data, list):
+                    return data
+                else:
+                    logger.warning(f"Unexpected session messages format from Java BE: {data}")
+                    return []
+
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 404:
+                logger.info(f"No session messages found for conversation {conversation_id}")
+                return []
+            logger.error(f"HTTP error getting session messages: {e}")
+            return []
+        except Exception as e:
+            logger.error(f"Error getting session messages from Java BE: {e}")
+            return []
     
     async def get_user_chat_history(
         self,
